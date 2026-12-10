@@ -240,10 +240,12 @@ async function setSetting(msg) {
     return { ok: true };
   }
   if (msg.key === 'video') {
+    settings.video = !!msg.value;
     await api.storage.local.set({ video: !!msg.value });
     return { ok: true };
   }
   if (msg.key !== 'level') return { error: 'unknown setting' };
+  settings.level = msg.value;
   await api.storage.local.set({ level: msg.value });
   return { ok: true };
 }

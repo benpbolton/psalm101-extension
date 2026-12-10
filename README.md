@@ -1,67 +1,67 @@
 # Psalm101
 
-A privacy-first, 100% on-device Chromium browser extension that filters explicit and suggestive images and
-video frames before they appear.
+Chromium browser extension that filters explicit and suggestive images and video frames on your device before they display.
 
-- **Zero external servers:** every image and video frame is evaluated locally in your browser using WebGPU,
-  WebNN, or multi-threaded WebAssembly — nothing leaves your device.
-- **No flash before filtering:** images stay hidden (preserving page layout) until approved, and readable
-  videos play through a short pre-buffered overlay with synchronized delayed audio.
-- **Four filtering levels:** *Very strict*, *Strict*, *Moderate*, and *Relaxed* — changing levels re-evaluates
-  open pages instantly without reloading.
-- **Video toggle & parent lock:** turn video filtering off on slower computers, lock settings with a local
-  parent password, or enforce policies via browser enterprise/MDM configuration (`managed_schema.json`).
+- **Local only:** Evaluates images and video frames inside your browser using WebGPU, WebNN, or WebAssembly. No images, video frames, URLs, or telemetry leave your device.
+- **Hidden before paint:** Keeps images hidden while preserving page layout until approved. Plays readable videos through a short pre-buffered overlay with synced audio and instant pause.
+- **Four strictness levels:** *Very strict*, *Strict*, *Moderate*, and *Relaxed*. Changing levels updates open tabs without reloading.
+- **Video switch and parent lock:** Turn video filtering off on slower computers, lock settings with a local password, or manage settings via browser enterprise policy (`managed_schema.json`).
 
-## On-device model & licensing
+## Install
+
+### Chrome Web Store (Chrome, Brave, Edge, Arc)
+
+Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/psalm101/jcdledkkcdnfihicnjgbgedohaghbmcc).
+
+### Manual install from GitHub Releases
+
+1. Download and unzip the latest release ZIP from **GitHub Releases**.
+2. Open `chrome://extensions` (or `brave://extensions` or `edge://extensions`).
+3. Turn on **Developer mode**, click **Load unpacked**, and select the unzipped folder.
+4. Pin **Psalm101** to the toolbar and choose a strictness level.
+
+## How it covers web pages
+
+| Media type | Handling |
+|---|---|
+| `<img>`, `srcset` / `<picture>`, lazy-loaded, `data:` / `blob:`, cross-origin SVGs, `<iframe>` | Hidden before paint until classified locally. |
+| `<video>` (same-origin, CORS, MSE such as YouTube) | Pre-buffered ~0.4 s behind live (up to 1.4 s on slower hardware). Checks ~5 frames per second and shows frames only when surrounding checks are clean. Pauses immediately without draining the buffer. Can be turned off with **Filter video**. |
+| CSS `background-image` | Checked by URL as elements scroll into view. Flagged backgrounds are removed. |
+| `<canvas>`, unreadable cross-origin `<video>`, unverified CSS backgrounds | Checked with visible-tab capture only when these elements are on screen. |
+| DRM video (such as Netflix) | Browser extensions cannot read DRM video. Use the streaming service's own parental controls. |
+
+## Model and licenses
 
 | Component | License |
 |---|---|
 | Extension source code | Apache-2.0 |
-| Classifier backbone (`models/accurate.fp16.onnx`, fine-tuned from Google `SigLIP2-B/16 @256`) | Apache-2.0 |
+| Classifier (`models/accurate.fp16.onnx`, fine-tuned from Google `SigLIP2-B/16 @256`) | Apache-2.0 |
 | Runtime (`vendor/`, ONNX Runtime Web `1.30.0`) | MIT |
 
-Full third-party notices live in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+See [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) for full third-party notices.
 
-## Install (Chrome, Brave, Edge, Arc)
-
-1. Download and unzip the latest release ZIP from **GitHub Releases** (or install from the Chrome Web Store
-   once published).
-2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`).
-3. Enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
-4. Pin **Psalm101** to the toolbar and pick your filtering level.
-
-## How it covers web pages
-
-| Media type | How Psalm101 handles it |
-|---|---|
-| `<img>`, `srcset` / `<picture>`, lazy-loaded, `data:` / `blob:`, cross-origin SVGs, `<iframe>` | Hidden before paint until classified on-device |
-| `<video>` (same-origin, CORS, MSE such as YouTube) | Pre-buffered ~0.4 s behind live (adapting up to 1.4 s on slower hardware); frames checked ~5×/sec and shown only when bracketing checks are clean. Can be toggled off via **Filter video**. |
-| CSS `background-image` | Checked by URL as elements scroll into view; flagged backgrounds are cleared |
-| `<canvas>`, cross-origin unreadable `<video>`, unverified CSS backgrounds | Checked via visible-tab capture backstop only when such candidates exist on screen |
-| DRM video (e.g. Netflix) | Not readable by browser extensions; use the streaming service's own parental controls |
-
-## Build & release from source
+## Build and release from source
 
 Large binary assets (`accurate.fp16.onnx` and `ort-wasm-simd-threaded.asyncify.wasm`) are attached to GitHub Releases rather than tracked in git.
 
 ```bash
-make fetch-assets   # download model weights & ONNX WASM from the latest GitHub Release
+make fetch-assets   # download model weights and ONNX WASM from the latest GitHub Release
 make bundle         # validate, build CWS ZIP + SHA-256, and refresh dist/Psalm101-extension/
 make unpacked       # alias for make bundle (load dist/Psalm101-extension/ via Load unpacked)
 ```
 
-To cut a new release (one command):
+To publish a new release:
 
 ```bash
-make release                          # auto-bumps patch if current tag exists, commits, bundles, pushes, and publishes GitHub Release
+make release                          # auto-bump patch if current tag exists, commit, bundle, push, and create GitHub Release
 make release BUMP=minor               # bump minor version (e.g. 0.3.1 -> 0.4.0)
 make release NEW_VERSION=1.0.0        # set an explicit version
-make release DRY_RUN=1                # preview without modifying git or publishing
+make release DRY_RUN=1                # preview without changing git or publishing
 ```
 
-*(Pass `NOTES="..."` or `NOTES_FILE=...` for custom release notes; otherwise GitHub auto-generates them.)*
+Pass `NOTES="..."` or `NOTES_FILE=...` for custom release notes; otherwise GitHub generates them automatically.
 
-## Privacy & Chrome Web Store documentation
+## Documentation
 
 - **Privacy Policy:** [docs/privacy.html](docs/privacy.html)
 - **Chrome Web Store Permission Justifications & Reviewer Notes:** [docs/cws-justifications.md](docs/cws-justifications.md)

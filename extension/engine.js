@@ -124,20 +124,34 @@ function enqueueRun(prio, m, input) {
 async function runBatch(m, inputs) {
   const per = 3 * SIZE * SIZE, n = inputs.length;
   const padded = n === 1 ? 1 : n <= 2 ? 2 : n <= 4 ? 4 : 8;
-  const data = new Float32Array(per * padded);
-  inputs.forEach((t, i) => data.set(t.data, i * per));
-  const t1 = performance.now();
-  const out = await m.session.run({ [m.input]: new ort.Tensor('float32', data, [padded, 3, SIZE, SIZE]) });
-  const ms = performance.now() - t1;
-  stats.checks += n; stats.ms += ms; keep(stats.last, ms / n); keep(stats.run, ms / n);
-  if (n > 1) keep(stats.batch, n);
-  const v = out[m.output].data, rows = [];
-  for (let i = 0; i < n; i++) {
-    const p = Array.from(v.slice(4 * i, 4 * i + 4));
-    const total = p.reduce((a, b) => a + b, 0) || 1;
-    rows.push(p.map((x) => x / total));
+  let feed;
+  if (n === 1) {
+    feed = inputs[0];
+  } else {
+    const data = new Float32Array(per * padded);
+    inputs.forEach((t, i) => data.set(t.data, i * per));
+    feed = new ort.Tensor('float32', data, [padded, 3, SIZE, SIZE]);
   }
-  return rows;
+  const t1 = performance.now();
+  let outTensor;
+  try {
+    const out = await m.session.run({ [m.input]: feed });
+    const ms = performance.now() - t1;
+    stats.checks += n; stats.ms += ms; keep(stats.last, ms / n); keep(stats.run, ms / n);
+    if (n > 1) keep(stats.batch, n);
+    outTensor = out[m.output];
+    const v = outTensor.data, rows = [];
+    for (let i = 0; i < n; i++) {
+      const p = Array.from(v.slice(4 * i, 4 * i + 4));
+      const total = p.reduce((a, b) => a + b, 0) || 1;
+      rows.push(p.map((x) => x / total));
+    }
+    return rows;
+  } finally {
+    outTensor?.dispose?.();
+    if (n > 1) feed.dispose?.();
+    inputs.forEach((t) => t.dispose?.());
+  }
 }
 
 const canvas = new OffscreenCanvas(SIZE, SIZE);
