@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Psalm101",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Filters explicit and suggestive images and video frames on this device before they appear \u2014 100% local and private.",
   "permissions": [
     "storage",
