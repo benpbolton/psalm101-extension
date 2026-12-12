@@ -24,6 +24,7 @@ self.addEventListener?.('unhandledrejection', (e) => record('error', [e.reason])
 const cache = new Map();          // image URL -> verdict with probabilities (LRU order)
 const queue = [];                 // pending image jobs, lowest priority value first
 let active = 0;
+const pendingByTab = new Map();   // image checks queued or running for each page
 const blockedByTab = new Map();   // tabId -> Map(frameId -> count)
 const lat = {};                   // kind -> typical end-to-end ms (median of recent)
 const samples = {};               // kind -> {n, recent: [ms]}
@@ -77,8 +78,10 @@ async function hasEngine() {
 }
 
 let creating = null;
+let backend = null, warming = null, retryAfter = 0;
 async function ensureEngine() {
   if (!api.offscreen) throw new Error('this browser has no offscreen documents');
+  if (creating) return creating;
   if (await hasEngine()) return;
   creating ??= api.offscreen.createDocument({
     url: 'engine.html', reasons: ['WORKERS'], justification: 'Runs the Psalm101 image checks locally, on this device',
@@ -91,8 +94,11 @@ async function builtin(msg) {
   try {
     await ensureEngine();
     const r = await api.runtime.sendMessage({ target: 'engine', level: settings.level, ...msg });
+    if (!r || r.offline) backend = null;
+    if (r?.p || r?.ep) retryAfter = 0;
     return r ?? { block: true, offline: true };
   } catch (e) {
+    backend = null;
     return { block: true, offline: true, reason: String(e) };
   }
 }
@@ -128,7 +134,18 @@ function pump() {
   }
 }
 
-async function classifyImage(msg) {
+async function classifyImage(msg, tabId) {
+  // Keep a page-specific counter so old completions cannot decrement a new page.
+  const page = pendingByTab.get(tabId) ?? { pending: 0 };
+  pendingByTab.set(tabId, page);
+  page.pending++;
+  try { return await checkImage(msg); }
+  finally {
+    if (--page.pending === 0 && pendingByTab.get(tabId) === page) pendingByTab.delete(tabId);
+  }
+}
+
+async function checkImage(msg) {
   const url = msg.url;
   const key = msg.key ?? url;
   if (key && cache.has(key)) {
@@ -179,18 +196,21 @@ async function sweep(msg, sender) {
 }
 
 // ---------- popup & details ----------
+// Keep popup controls responsive even while a CPU run blocks the offscreen document.
+// warm() reuses the existing session. Only one request may be outstanding.
+function warm() {
+  if (!api.offscreen || warming || backend || Date.now() < retryAfter) return;
+  warming = builtin({ op: 'warm' }).then((r) => {
+    backend = r.ep ?? null;
+    retryAfter = r.ok ? 0 : Date.now() + 10000;
+  }).finally(() => { warming = null; });
+}
+
 async function brief(tabId) {
   await ready;
-  const mode = api.offscreen ? 'builtin' : 'offline';
-  let backend = null;
-  if (mode === 'builtin') {
-    if (await hasEngine()) {
-      const eng = await builtin({ op: 'stats' });
-      backend = eng?.ep ?? null;
-    } else {
-      builtin({ op: 'warm' }).catch(() => {});
-    }
-  }
+  if (!(await hasEngine())) backend = null;
+  warm();
+  const mode = !api.offscreen || Date.now() < retryAfter ? 'offline' : 'builtin';
   const hidden = tabId == null ? 0 : [...(blockedByTab.get(tabId)?.values() ?? [])].reduce((a, b) => a + b, 0);
   return {
     level: settings.level,
@@ -198,6 +218,7 @@ async function brief(tabId) {
     mode,
     backend,
     ready: !!backend,
+    pending: pendingByTab.get(tabId)?.pending ?? 0,
     hidden,
     managed: Object.keys(managed),
     locked: !(await isUnlocked()),
@@ -262,7 +283,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== 'object' || msg.target === 'engine') return false;
   const reply = (p) => { p.then(sendResponse, (e) => sendResponse({ error: String(e) })); return true; };
   switch (msg.type) {
-    case 'classify': return reply(classifyImage(msg));
+    case 'classify': return reply(classifyImage(msg, sender.tab?.id));
     case 'frame': return reply(classifyFrame(msg));
     case 'sweep': return reply(sweep(msg, sender));
     case 'policy': return reply(ready.then(() => ({ level: settings.level, video: settings.video !== false })));
@@ -277,15 +298,18 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-api.tabs?.onRemoved?.addListener((tabId) => blockedByTab.delete(tabId));
+api.tabs?.onRemoved?.addListener((tabId) => {
+  pendingByTab.delete(tabId);
+  blockedByTab.delete(tabId);
+});
 api.tabs?.onUpdated?.addListener((tabId, info) => {
   if (info.status === 'loading') {
+    pendingByTab.delete(tabId);
     blockedByTab.delete(tabId);
     api.action?.setBadgeText({ tabId, text: '' });
   }
 });
 
 // Warm up the on-device classifier at startup so the first page doesn't wait.
-const warm = () => ready.then(() => { if (api.offscreen) builtin({ op: 'warm' }); });
 api.runtime.onStartup?.addListener(warm);
 api.runtime.onInstalled?.addListener(warm);
