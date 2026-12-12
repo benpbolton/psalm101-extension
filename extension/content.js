@@ -1208,6 +1208,9 @@
         const el = m.target;
         if (el.tagName === 'IMG' || el.tagName === 'INPUT') {
           if (el.getAttribute(m.attributeName) === m.oldValue) continue;      // written with the same value
+          // Insertion + initial src can arrive in one batch; scan() already started checking the final URL.
+          if (m.attributeName === 'src' && m.oldValue == null && !chosenLater(el)
+              && !el.hasAttribute(ATTR) && inflight.get(el) === el.src) continue;
           if (el.getAttribute(ATTR)) {
             // A new src that's already decided (or the same image again): no need to hide it at all.
             if (m.attributeName === 'src' && !chosenLater(el) && (el.src === el.dataset.psalmSrc || fromMemory(el, el.src))) continue;
