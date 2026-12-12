@@ -63,13 +63,17 @@ async function refresh() {
     pill.title = `Checking locally on ${BACKEND[s.backend] ?? s.backend ?? 'this device'}`;
   } else {
     pill.className = 'pill';
-    text.textContent = 'Starting…';
+    text.textContent = 'Loading model…';
     pill.title = 'Preparing the on-device model';
   }
 
   // Footer
   const hiddenEl = $('hidden');
-  hiddenEl.textContent = s.hidden ? `${s.hidden} hidden on this page` : 'Page is clear';
+  const pending = s.pending === 1 ? '1 image' : `${s.pending} images`;
+  if (s.mode === 'offline') hiddenEl.textContent = 'Filter unavailable';
+  else if (!s.ready) hiddenEl.textContent = s.pending ? `${pending} waiting` : 'Preparing local filter…';
+  else if (s.pending) hiddenEl.textContent = `Checking ${pending}…`;
+  else hiddenEl.textContent = s.hidden ? `${s.hidden} hidden on this page` : 'No items hidden';
   hiddenEl.classList.toggle('active', s.hidden > 0);
   $('lock').hidden = !s.hasPassword || s.managed.includes('passwordHash');
   $('lock').classList.toggle('open', !s.locked);

@@ -28,10 +28,13 @@ const SIZE = 256;
 let modelSession = null;
 const stats = { checks: 0, ms: 0, last: [], prep: [], run: [], batch: [], ep: null, failed: [] };
 
-function backends() {
+async function backends() {
   const order = [];
   if (navigator.ml) order.push({ name: 'webnn', deviceType: 'npu' }, { name: 'webnn', deviceType: 'gpu' });
-  if (navigator.gpu) order.push('webgpu');
+  // Check for an adapter before initializing ORT. If only WASM is available,
+  // run it off the extension renderer so the popup can paint during inference.
+  if (navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)) order.push('webgpu');
+  ort.env.wasm.proxy = order.length === 0;
   order.push('wasm');
   return order;
 }
@@ -42,7 +45,7 @@ function session() {
   modelSession ??= schedule(-1, async () => {
     const url = api.runtime.getURL(MODEL_FILE);
     stats.failed = [];
-    for (const ep of backends()) {
+    for (const ep of await backends()) {
       const label = typeof ep === 'string' ? ep : `${ep.name}-${ep.deviceType}`;
       try {
         const webnn = typeof ep !== 'string';
@@ -50,8 +53,9 @@ function session() {
           executionProviders: [ep], graphOptimizationLevel: 'all', logSeverityLevel: 3,
           ...(webnn ? { freeDimensionOverrides: { n: 1 } } : {}),
         });
-        // Warm-up: compile programs up front for each batch size (1, 2, 4, 8) instead of stalling a page load.
-        const sizes = webnn ? [1] : [1, 2, 4, 8];
+        // Precompile each WebGPU batch size. On WASM, avoid
+        // running 14 extra dummy inputs before the first real image can be checked.
+        const sizes = ep === 'webgpu' ? [1, 2, 4, 8] : [1];
         for (const n of sizes) {
           await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', new Float32Array(n * 3 * SIZE * SIZE), [n, 3, SIZE, SIZE]) });
         }
@@ -158,6 +162,9 @@ const canvas = new OffscreenCanvas(SIZE, SIZE);
 const g = canvas.getContext('2d', { willReadFrequently: true });
 g.imageSmoothingQuality = 'high';
 
+// Precompute all byte values once, with the same float32 rounding as direct division.
+const byteToUnit = Float32Array.from({ length: 256 }, (_, i) => i / 255);
+
 // RGB planes in 0..1 (normalization is inside the model).  The crop is stretched to the input, as in training.
 function tensor(src, [sx, sy, sw, sh]) {
   g.fillStyle = '#727272';
@@ -165,7 +172,11 @@ function tensor(src, [sx, sy, sw, sh]) {
   g.drawImage(src, sx, sy, sw, sh, 0, 0, SIZE, SIZE);
   const d = g.getImageData(0, 0, SIZE, SIZE).data;
   const n = SIZE * SIZE, f = new Float32Array(3 * n);
-  for (let i = 0; i < n; i++) { f[i] = d[4 * i] / 255; f[n + i] = d[4 * i + 1] / 255; f[2 * n + i] = d[4 * i + 2] / 255; }
+  for (let i = 0; i < n; i++) {
+    f[i] = byteToUnit[d[4 * i]];
+    f[n + i] = byteToUnit[d[4 * i + 1]];
+    f[2 * n + i] = byteToUnit[d[4 * i + 2]];
+  }
   return new ort.Tensor('float32', f, [1, 3, SIZE, SIZE]);
 }
 
@@ -195,10 +206,11 @@ async function probs(src, rect, prio) {
 // Speed test: 12 runs on a blank input (no image preparation), median ms.
 async function bench() {
   const m = await session();
-  const x = new ort.Tensor('float32', new Float32Array(3 * SIZE * SIZE).fill(0.5), [1, 3, SIZE, SIZE]);
   const times = [];
   for (let i = 0; i < 12; i++) {
     const t = await schedule(1, async () => {
+      // The proxy transfers ownership of the input buffer to its worker.
+      const x = new ort.Tensor('float32', new Float32Array(3 * SIZE * SIZE).fill(0.5), [1, 3, SIZE, SIZE]);
       const t0 = performance.now();
       await m.session.run({ [m.input]: x });
       return performance.now() - t0;
