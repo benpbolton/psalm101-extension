@@ -1208,8 +1208,7 @@
         const el = m.target;
         if (el.tagName === 'IMG' || el.tagName === 'INPUT') {
           if (el.getAttribute(m.attributeName) === m.oldValue) continue;      // written with the same value
-          // An insertion and its initial src assignment can arrive in one observer
-          // batch. scan() already started the check using the final URL.
+          // Insertion + initial src can arrive in one batch; scan() already started checking the final URL.
           if (m.attributeName === 'src' && m.oldValue == null && !chosenLater(el)
               && !el.hasAttribute(ATTR) && inflight.get(el) === el.src) continue;
           if (el.getAttribute(ATTR)) {

@@ -31,9 +31,12 @@ const stats = { checks: 0, ms: 0, last: [], prep: [], run: [], batch: [], ep: nu
 async function backends() {
   const order = [];
   if (navigator.ml) order.push({ name: 'webnn', deviceType: 'npu' }, { name: 'webnn', deviceType: 'gpu' });
-  // Check for an adapter before initializing ORT. If only WASM is available,
-  // run it off the extension renderer so the popup can paint during inference.
-  if (navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)) order.push('webgpu');
+  // Probe GPU support before ORT initializes; on WASM-only devices, use the proxy worker so inference doesn't block the popup.
+  if (navigator.gpu) {
+    const a = await navigator.gpu.requestAdapter().catch(() => null);
+    if (a?.features?.has('shader-f16')) order.push('webgpu');
+    else if (a) stats.failed.push('webgpu: GPU lacks shader-f16');
+  }
   ort.env.wasm.proxy = order.length === 0;
   order.push('wasm');
   return order;
@@ -53,8 +56,7 @@ function session() {
           executionProviders: [ep], graphOptimizationLevel: 'all', logSeverityLevel: 3,
           ...(webnn ? { freeDimensionOverrides: { n: 1 } } : {}),
         });
-        // Precompile each WebGPU batch size. On WASM, avoid
-        // running 14 extra dummy inputs before the first real image can be checked.
+        // Precompile WebGPU shader variants (1, 2, 4, 8); CPU/WebNN only need a single warm-up run.
         const sizes = ep === 'webgpu' ? [1, 2, 4, 8] : [1];
         for (const n of sizes) {
           await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', new Float32Array(n * 3 * SIZE * SIZE), [n, 3, SIZE, SIZE]) });
@@ -127,7 +129,7 @@ function enqueueRun(prio, m, input) {
 
 async function runBatch(m, inputs) {
   const per = 3 * SIZE * SIZE, n = inputs.length;
-  const padded = n === 1 ? 1 : n <= 2 ? 2 : n <= 4 ? 4 : 8;
+  const padded = m.ep === 'webgpu' ? (n === 1 ? 1 : n <= 2 ? 2 : n <= 4 ? 4 : 8) : n;
   let feed;
   if (n === 1) {
     feed = inputs[0];
@@ -162,8 +164,7 @@ const canvas = new OffscreenCanvas(SIZE, SIZE);
 const g = canvas.getContext('2d', { willReadFrequently: true });
 g.imageSmoothingQuality = 'high';
 
-// Precompute all byte values once, with the same float32 rounding as direct division.
-const byteToUnit = Float32Array.from({ length: 256 }, (_, i) => i / 255);
+const BYTE_TO_UNIT = Float32Array.from({ length: 256 }, (_, i) => i / 255);
 
 // RGB planes in 0..1 (normalization is inside the model).  The crop is stretched to the input, as in training.
 function tensor(src, [sx, sy, sw, sh]) {
@@ -173,9 +174,9 @@ function tensor(src, [sx, sy, sw, sh]) {
   const d = g.getImageData(0, 0, SIZE, SIZE).data;
   const n = SIZE * SIZE, f = new Float32Array(3 * n);
   for (let i = 0; i < n; i++) {
-    f[i] = byteToUnit[d[4 * i]];
-    f[n + i] = byteToUnit[d[4 * i + 1]];
-    f[2 * n + i] = byteToUnit[d[4 * i + 2]];
+    f[i] = BYTE_TO_UNIT[d[4 * i]];
+    f[n + i] = BYTE_TO_UNIT[d[4 * i + 1]];
+    f[2 * n + i] = BYTE_TO_UNIT[d[4 * i + 2]];
   }
   return new ort.Tensor('float32', f, [1, 3, SIZE, SIZE]);
 }
@@ -209,11 +210,14 @@ async function bench() {
   const times = [];
   for (let i = 0; i < 12; i++) {
     const t = await schedule(1, async () => {
-      // The proxy transfers ownership of the input buffer to its worker.
+      // Fresh input each run: the WASM proxy transfers the buffer.
       const x = new ort.Tensor('float32', new Float32Array(3 * SIZE * SIZE).fill(0.5), [1, 3, SIZE, SIZE]);
       const t0 = performance.now();
-      await m.session.run({ [m.input]: x });
-      return performance.now() - t0;
+      const out = await m.session.run({ [m.input]: x });
+      const ms = performance.now() - t0;
+      out[m.output]?.dispose?.();
+      x.dispose?.();
+      return ms;
     });
     times.push(t);
   }
@@ -322,7 +326,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (restarting) { sendResponse({ error: 'engine restarting', offline: true }); return false; }
   const t0 = performance.now();
   ops[msg.op](msg).then(
-    (r) => sendResponse({ ...r, policy: `${msg.level}-builtin`, ms: performance.now() - t0, engine: 'builtin' }),
+    (r) => sendResponse({ ...r, ...(stats.ep ? { ep: r?.ep ?? stats.ep } : {}), policy: `${msg.level}-builtin`, ms: performance.now() - t0, engine: 'builtin' }),
     (e) => { crashed(e); sendResponse({ error: String(e), offline: true }); },
   );
   return true;

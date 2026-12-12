@@ -69,12 +69,13 @@ async function refresh() {
 
   // Footer
   const hiddenEl = $('hidden');
-  const pending = s.pending === 1 ? '1 image' : `${s.pending} images`;
+  const pendingCount = s.pending ?? 0;
+  const pending = pendingCount === 1 ? '1 image' : `${pendingCount} images`;
   if (s.mode === 'offline') hiddenEl.textContent = 'Filter unavailable';
-  else if (!s.ready) hiddenEl.textContent = s.pending ? `${pending} waiting` : 'Preparing local filter…';
-  else if (s.pending) hiddenEl.textContent = `Checking ${pending}…`;
+  else if (!s.ready) hiddenEl.textContent = pendingCount ? `${pending} waiting` : 'Preparing local filter…';
+  else if (pendingCount) hiddenEl.textContent = `Checking ${pending}…`;
   else hiddenEl.textContent = s.hidden ? `${s.hidden} hidden on this page` : 'No items hidden';
-  hiddenEl.classList.toggle('active', s.hidden > 0);
+  hiddenEl.classList.toggle('active', s.mode !== 'offline' && s.ready && !pendingCount && s.hidden > 0);
   $('lock').hidden = !s.hasPassword || s.managed.includes('passwordHash');
   $('lock').classList.toggle('open', !s.locked);
   $('lock').title = s.locked ? 'Unlock settings' : 'Lock settings';

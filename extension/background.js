@@ -24,7 +24,7 @@ self.addEventListener?.('unhandledrejection', (e) => record('error', [e.reason])
 const cache = new Map();          // image URL -> verdict with probabilities (LRU order)
 const queue = [];                 // pending image jobs, lowest priority value first
 let active = 0;
-const pendingByTab = new Map();   // image checks queued or running for each page
+const pendingByTab = new Map();   // tabId -> { pending } for in-flight image checks
 const blockedByTab = new Map();   // tabId -> Map(frameId -> count)
 const lat = {};                   // kind -> typical end-to-end ms (median of recent)
 const samples = {};               // kind -> {n, recent: [ms]}
@@ -95,6 +95,7 @@ async function builtin(msg) {
     await ensureEngine();
     const r = await api.runtime.sendMessage({ target: 'engine', level: settings.level, ...msg });
     if (!r || r.offline) backend = null;
+    else if (r.ep) backend = r.ep;
     if (r?.p || r?.ep) retryAfter = 0;
     return r ?? { block: true, offline: true };
   } catch (e) {
@@ -135,7 +136,8 @@ function pump() {
 }
 
 async function classifyImage(msg, tabId) {
-  // Keep a page-specific counter so old completions cannot decrement a new page.
+  if (tabId == null) return checkImage(msg);
+  // Object per page so late completions from a previous navigation don't touch the new page.
   const page = pendingByTab.get(tabId) ?? { pending: 0 };
   pendingByTab.set(tabId, page);
   page.pending++;
@@ -196,8 +198,7 @@ async function sweep(msg, sender) {
 }
 
 // ---------- popup & details ----------
-// Keep popup controls responsive even while a CPU run blocks the offscreen document.
-// warm() reuses the existing session. Only one request may be outstanding.
+// Start engine warm-up in the background (deduplicated; retries after 10 s on failure).
 function warm() {
   if (!api.offscreen || warming || backend || Date.now() < retryAfter) return;
   warming = builtin({ op: 'warm' }).then((r) => {
@@ -210,6 +211,7 @@ async function brief(tabId) {
   await ready;
   if (!(await hasEngine())) backend = null;
   warm();
+  if (!backend && warming) await Promise.race([warming, new Promise((r) => setTimeout(r, 50))]);
   const mode = !api.offscreen || Date.now() < retryAfter ? 'offline' : 'builtin';
   const hidden = tabId == null ? 0 : [...(blockedByTab.get(tabId)?.values() ?? [])].reduce((a, b) => a + b, 0);
   return {
@@ -218,7 +220,7 @@ async function brief(tabId) {
     mode,
     backend,
     ready: !!backend,
-    pending: pendingByTab.get(tabId)?.pending ?? 0,
+    pending: tabId == null ? 0 : (pendingByTab.get(tabId)?.pending ?? 0),
     hidden,
     managed: Object.keys(managed),
     locked: !(await isUnlocked()),
