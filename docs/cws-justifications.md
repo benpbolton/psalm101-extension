@@ -1,6 +1,6 @@
 # Chrome Web Store Submission & Permission Justifications
 
-Ready-to-paste text for the **Chrome Web Store Developer Dashboard** (`v0.3.4`).
+Ready-to-paste text for the **Chrome Web Store Developer Dashboard** (`v0.4.0`).
 
 ---
 
@@ -49,7 +49,7 @@ Ready-to-paste text for the **Chrome Web Store Developer Dashboard** (`v0.3.4`).
 
 - **Are you using remote code?** → **No, I am not using remote code.**
 - **Reviewer note (CSP & bundled ML assets):**
-  > All JavaScript, WebAssembly (`vendor/ort-wasm-simd-threaded.asyncify.wasm`), and ONNX model weights (`models/accurate.fp16.onnx`, fine-tuned from Apache-2.0 Google SigLIP2-B/16) are bundled directly inside the extension ZIP. The `'wasm-unsafe-eval'` CSP directive is used exclusively to instantiate the bundled MIT-licensed ONNX Runtime Web `.wasm` module as a CPU fallback on devices without WebGPU/WebNN. The extension makes zero calls to developer servers, third-party APIs, or localhost services.
+  > All JavaScript, WebAssembly (`vendor/ort-wasm-simd-threaded.asyncify.wasm`), and ONNX model weights (`models/accurate.fp16.onnx`, fine-tuned from Apache-2.0 Google SigLIP2-B/16; and `models/fast.fp32.onnx`, fine-tuned from MIT/Apache-2.0 Microsoft TinyViT-5M for non-FP16 GPUs and CPU-only devices) are bundled directly inside the extension ZIP. The `'wasm-unsafe-eval'` CSP directive is used exclusively to instantiate the bundled MIT-licensed ONNX Runtime Web `.wasm` module as a CPU fallback on devices without WebGPU/WebNN. The extension makes zero calls to developer servers, third-party APIs, or localhost services.
 
 ### 4. Data Use Disclosures & Certifications
 
