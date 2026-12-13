@@ -23,7 +23,16 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 
-2. ONNX Runtime Web (1.30.0)
+2. Microsoft TinyViT (Fast Fallback Model Backbone)
+---------------------------------------------------
+Component: models/fast.fp32.onnx (fine-tuned from timm/tiny_vit_5m_224.dist_in22k_ft_in1k;
+           distilled using soft labels from google/siglip2-so400m-patch14-378)
+Copyright: Copyright (c) Microsoft Corporation (TinyViT); Ross Wightman / timm
+License:   MIT License (https://github.com/microsoft/Cream/blob/main/LICENSE) and
+           Apache License, Version 2.0 (timm pretrained weights)
+
+
+3. ONNX Runtime Web (1.30.0)
 ----------------------------
 Component: vendor/ort.webgpu.min.mjs,
            vendor/ort-wasm-simd-threaded.asyncify.mjs,

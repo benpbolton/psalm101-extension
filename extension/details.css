@@ -125,6 +125,11 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   background: var(--accent-soft); color: var(--accent);
   font-size: 12.5px; line-height: 1.45;
 }
+.perf-note {
+  margin-top: 14px; padding: 10px 12px; border-radius: 10px;
+  background: var(--warn-soft); color: var(--warn);
+  font-size: 12.5px; line-height: 1.45;
+}
 .privacy-note .shield {
   width: 15px; height: 15px; margin-top: 1.5px; flex-shrink: 0;
   background: currentColor;
