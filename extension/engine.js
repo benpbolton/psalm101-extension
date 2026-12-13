@@ -1,7 +1,6 @@
-// Psalm101 built-in engine: runs the single on-device SigLIP2-B/16 classifier inside Chrome's offscreen document
-// via ONNX Runtime Web.  100% local — nothing leaves the device.
-//
-// Backends, best first: WebNN (Neural Engine / NPU or GPU), WebGPU (GPU), WebAssembly (multi-threaded CPU).
+// Psalm101 built-in engine: runs the on-device classifier inside Chrome's offscreen document via ONNX Runtime Web.
+// Uses SigLIP2-B/16 (fp16) on WebNN / FP16-capable WebGPU, and TinyViT-5M (fp32) on non-FP16 WebGPU and CPU WASM.
+// 100% local — nothing leaves the device.
 import * as ort from './vendor/ort.webgpu.min.mjs';
 import { blocks, slider, ruleFor, tilesFor } from './policy.js';
 
@@ -23,32 +22,45 @@ ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardw
 ort.env.logLevel = 'error';
 ort.env.debug = false;
 
-const MODEL_FILE = 'models/accurate.fp16.onnx';
-const SIZE = 256;
+const MODELS = {
+  accurate: { file: 'models/accurate.fp16.onnx', size: 256 },
+  fast: { file: 'models/fast.fp32.onnx', size: 224 },
+};
 let modelSession = null;
-const stats = { checks: 0, ms: 0, last: [], prep: [], run: [], batch: [], ep: null, failed: [] };
+const stats = { checks: 0, ms: 0, last: [], prep: [], run: [], batch: [], ep: null, model: null, probeMs: null, benchMs: null, failed: [] };
 
-async function backends() {
-  const order = [];
-  if (navigator.ml) order.push({ name: 'webnn', deviceType: 'npu' }, { name: 'webnn', deviceType: 'gpu' });
-  // Probe GPU support before ORT initializes; on WASM-only devices, use the proxy worker so inference doesn't block the popup.
+async function plan() {
+  const attempts = [];
+  const hasWebNN = !!navigator.ml;
+  if (hasWebNN) {
+    attempts.push({ model: 'accurate', ep: { name: 'webnn', deviceType: 'npu' } });
+    attempts.push({ model: 'accurate', ep: { name: 'webnn', deviceType: 'gpu' } });
+  }
+  let hasGpu = false;
   if (navigator.gpu) {
     const a = await navigator.gpu.requestAdapter().catch(() => null);
-    if (a?.features?.has('shader-f16')) order.push('webgpu');
-    else if (a) stats.failed.push('webgpu: GPU lacks shader-f16');
+    if (a) {
+      hasGpu = true;
+      if (a.features?.has('shader-f16')) attempts.push({ model: 'accurate', ep: 'webgpu' });
+      else stats.failed.push('webgpu (accurate): GPU lacks shader-f16; using fast FP32 model');
+      attempts.push({ model: 'fast', ep: 'webgpu' });
+    }
   }
-  ort.env.wasm.proxy = order.length === 0;
-  order.push('wasm');
-  return order;
+  // Probe GPU support before ORT initializes; on CPU-only devices, use the proxy worker so inference doesn't block the popup.
+  ort.env.wasm.proxy = !hasWebNN && !hasGpu;
+  attempts.push({ model: 'fast', ep: 'wasm' });
+  attempts.push({ model: 'accurate', ep: 'wasm' });
+  return attempts;
 }
 
 // ONNX Runtime's WebAssembly runtime can't take a second call while one is in progress: creating a session while
 // another runs corrupts it.  Session creation, warm-up and inference all go through one queue.
 function session() {
   modelSession ??= schedule(-1, async () => {
-    const url = api.runtime.getURL(MODEL_FILE);
     stats.failed = [];
-    for (const ep of await backends()) {
+    for (const { model: modelKey, ep } of await plan()) {
+      const cfg = MODELS[modelKey];
+      const url = api.runtime.getURL(cfg.file);
       const label = typeof ep === 'string' ? ep : `${ep.name}-${ep.deviceType}`;
       try {
         const webnn = typeof ep !== 'string';
@@ -59,13 +71,23 @@ function session() {
         // Precompile WebGPU shader variants (1, 2, 4, 8); CPU/WebNN only need a single warm-up run.
         const sizes = ep === 'webgpu' ? [1, 2, 4, 8] : [1];
         for (const n of sizes) {
-          await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', new Float32Array(n * 3 * SIZE * SIZE), [n, 3, SIZE, SIZE]) });
+          const out = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', new Float32Array(n * 3 * cfg.size * cfg.size), [n, 3, cfg.size, cfg.size]) });
+          out[s.outputNames[0]]?.dispose?.();
         }
+        // Single post-warmup timing run so background.js knows device speed right away.
+        const probeX = new ort.Tensor('float32', new Float32Array(3 * cfg.size * cfg.size).fill(0.5), [1, 3, cfg.size, cfg.size]);
+        const tProbe = performance.now();
+        const probeOut = await s.run({ [s.inputNames[0]]: probeX });
+        const probeMs = performance.now() - tProbe;
+        probeOut[s.outputNames[0]]?.dispose?.();
+        probeX.dispose?.();
         stats.ep = label;
-        return { session: s, ep: label, input: s.inputNames[0], output: s.outputNames[0], maxBatch: webnn ? 1 : 8 };
+        stats.model = modelKey;
+        stats.probeMs = probeMs;
+        return { session: s, ep: label, model: modelKey, size: cfg.size, input: s.inputNames[0], output: s.outputNames[0], maxBatch: webnn ? 1 : 8 };
       } catch (e) {
-        stats.failed.push(`${label}: ${String(e?.message ?? e).slice(0, 160)}`);
-        console.info(`psalm101: model can't run on ${label}:`, String(e).slice(0, 300));
+        stats.failed.push(`${label} (${modelKey}): ${String(e?.message ?? e).slice(0, 160)}`);
+        console.info(`psalm101: ${modelKey} can't run on ${label}:`, String(e).slice(0, 300));
       }
     }
     throw new Error('no backend could run the classifier');
@@ -128,7 +150,7 @@ function enqueueRun(prio, m, input) {
 }
 
 async function runBatch(m, inputs) {
-  const per = 3 * SIZE * SIZE, n = inputs.length;
+  const size = m.size, per = 3 * size * size, n = inputs.length;
   const padded = m.ep === 'webgpu' ? (n === 1 ? 1 : n <= 2 ? 2 : n <= 4 ? 4 : 8) : n;
   let feed;
   if (n === 1) {
@@ -136,7 +158,7 @@ async function runBatch(m, inputs) {
   } else {
     const data = new Float32Array(per * padded);
     inputs.forEach((t, i) => data.set(t.data, i * per));
-    feed = new ort.Tensor('float32', data, [padded, 3, SIZE, SIZE]);
+    feed = new ort.Tensor('float32', data, [padded, 3, size, size]);
   }
   const t1 = performance.now();
   let outTensor;
@@ -160,46 +182,52 @@ async function runBatch(m, inputs) {
   }
 }
 
-const canvas = new OffscreenCanvas(SIZE, SIZE);
-const g = canvas.getContext('2d', { willReadFrequently: true });
+let canvas = new OffscreenCanvas(256, 256);
+let g = canvas.getContext('2d', { willReadFrequently: true });
 g.imageSmoothingQuality = 'high';
 
 const BYTE_TO_UNIT = Float32Array.from({ length: 256 }, (_, i) => i / 255);
 
 // RGB planes in 0..1 (normalization is inside the model).  The crop is stretched to the input, as in training.
-function tensor(src, [sx, sy, sw, sh]) {
+function tensor(src, [sx, sy, sw, sh], size) {
+  if (canvas.width !== size || canvas.height !== size) {
+    canvas = new OffscreenCanvas(size, size);
+    g = canvas.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high';
+  }
   g.fillStyle = '#727272';
-  g.fillRect(0, 0, SIZE, SIZE);
-  g.drawImage(src, sx, sy, sw, sh, 0, 0, SIZE, SIZE);
-  const d = g.getImageData(0, 0, SIZE, SIZE).data;
-  const n = SIZE * SIZE, f = new Float32Array(3 * n);
+  g.fillRect(0, 0, size, size);
+  g.drawImage(src, sx, sy, sw, sh, 0, 0, size, size);
+  const d = g.getImageData(0, 0, size, size).data;
+  const n = size * size, f = new Float32Array(3 * n);
   for (let i = 0; i < n; i++) {
     f[i] = BYTE_TO_UNIT[d[4 * i]];
     f[n + i] = BYTE_TO_UNIT[d[4 * i + 1]];
     f[2 * n + i] = BYTE_TO_UNIT[d[4 * i + 2]];
   }
-  return new ort.Tensor('float32', f, [1, 3, SIZE, SIZE]);
+  return new ort.Tensor('float32', f, [1, 3, size, size]);
 }
 
-// Shrink the region to 256×256 while decoding (outside the model queue, so prep overlaps inference).
-async function prepare(src, [sx, sy, sw, sh]) {
+// Shrink the region to model input size while decoding (outside the model queue, so prep overlaps inference).
+async function prepare(src, [sx, sy, sw, sh], size) {
   const W = src.width, H = src.height;
   const x0 = Math.max(0, Math.floor(sx)), y0 = Math.max(0, Math.floor(sy));
   const x1 = Math.min(W, Math.ceil(sx + sw)), y1 = Math.min(H, Math.ceil(sy + sh));
   const small = await createImageBitmap(src, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0),
-                                        { resizeWidth: SIZE, resizeHeight: SIZE, resizeQuality: 'high' });
-  const t = tensor(small, [0, 0, SIZE, SIZE]);
+                                        { resizeWidth: size, resizeHeight: size, resizeQuality: 'high' });
+  const t = tensor(small, [0, 0, size, size], size);
   small.close();
   return t;
 }
 
 const keep = (arr, v) => { arr.push(v); if (arr.length > 50) arr.shift(); };
 const median = (arr) => { const l = [...arr].sort((a, b) => a - b); return l.length ? l[l.length >> 1] : null; };
+const currentSpeedMs = () => (stats.run.length >= 3 ? median(stats.run) : (stats.benchMs ?? stats.probeMs));
 
 async function probs(src, rect, prio) {
   const m = await session();
   const t0 = performance.now();
-  const input = await prepare(src, rect);
+  const input = await prepare(src, rect, m.size);
   keep(stats.prep, performance.now() - t0);
   return enqueueRun(prio, m, input);
 }
@@ -211,7 +239,7 @@ async function bench() {
   for (let i = 0; i < 12; i++) {
     const t = await schedule(1, async () => {
       // Fresh input each run: the WASM proxy transfers the buffer.
-      const x = new ort.Tensor('float32', new Float32Array(3 * SIZE * SIZE).fill(0.5), [1, 3, SIZE, SIZE]);
+      const x = new ort.Tensor('float32', new Float32Array(3 * m.size * m.size).fill(0.5), [1, 3, m.size, m.size]);
       const t0 = performance.now();
       const out = await m.session.run({ [m.input]: x });
       const ms = performance.now() - t0;
@@ -221,7 +249,14 @@ async function bench() {
     });
     times.push(t);
   }
-  return { ms: median(times), on: m.ep };
+  const med = median(times);
+  if (med != null) {
+    stats.benchMs = med;
+    stats.probeMs = med;
+    stats.run.length = 0;
+    stats.run.push(med);
+  }
+  return { ms: med, on: m.ep, model: m.model };
 }
 
 function b64Blob(b64) {
@@ -230,7 +265,7 @@ function b64Blob(b64) {
   return new Blob([u]);
 }
 
-const decide = (p, rule) => ({ block: blocks(rule, p), p, m: 'accurate' });
+const decide = (p, rule) => ({ block: blocks(rule, p), p, m: stats.model ?? 'accurate' });
 
 // An image file (URL or bytes): whole image, or overlapping square tiles for very tall/wide images.
 async function image(msg) {
@@ -286,7 +321,7 @@ const ops = {
   image, frame, sweep,
   async warm() {
     await session();
-    return { ok: true, ep: stats.ep };
+    return { ok: true, ep: stats.ep, model: stats.model, probeMs: stats.probeMs, speedMs: currentSpeedMs() };
   },
   async bench() { return { bench: await bench() }; },
   async stats() {
@@ -300,8 +335,11 @@ const ops = {
       msMedian: median(stats.last),
       prepMs: median(stats.prep),
       runMs: median(stats.run),
+      probeMs: stats.probeMs,
+      speedMs: currentSpeedMs(),
       batchAvg: stats.batch.length ? stats.batch.reduce((a, b) => a + b, 0) / stats.batch.length : 1,
       ep: stats.ep,
+      model: stats.model,
       failed: stats.failed,
       problems,
       gpu,
@@ -326,7 +364,19 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (restarting) { sendResponse({ error: 'engine restarting', offline: true }); return false; }
   const t0 = performance.now();
   ops[msg.op](msg).then(
-    (r) => sendResponse({ ...r, ...(stats.ep ? { ep: r?.ep ?? stats.ep } : {}), policy: `${msg.level}-builtin`, ms: performance.now() - t0, engine: 'builtin' }),
+    (r) => {
+      const sp = currentSpeedMs();
+      sendResponse({
+        ...r,
+        ...(stats.ep ? { ep: r?.ep ?? stats.ep } : {}),
+        ...(stats.model ? { model: r?.model ?? stats.model } : {}),
+        ...(stats.probeMs != null ? { probeMs: r?.probeMs ?? stats.probeMs } : {}),
+        ...(sp != null ? { speedMs: r?.speedMs ?? sp } : {}),
+        policy: `${msg.level}-builtin`,
+        ms: performance.now() - t0,
+        engine: 'builtin',
+      });
+    },
     (e) => { crashed(e); sendResponse({ error: String(e), offline: true }); },
   );
   return true;

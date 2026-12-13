@@ -6,6 +6,8 @@ const api = globalThis.browser ?? globalThis.chrome;
 const { decide } = globalThis.PsalmRules;
 const CONCURRENCY = 8;
 const MAX_CACHE = 5000;
+const VIDEO_MAX_MS = 120;         // above this per-frame model time, auto-disable video filtering on first run
+const SLOW_DEVICE_MS = 500;       // above this per-image model time, warn the user that browsing may feel slow
 const DEFAULTS = { level: 0, video: true };   // new installs: Very strict, video filtering on
 const LEGACY_KEYS = ['serverUrl', 'serverToken', 'model', 'engine'];
 
@@ -31,7 +33,7 @@ const samples = {};               // kind -> {n, recent: [ms]}
 const counts = { image: 0, frame: 0 };
 
 // ---------- settings (storage.local, overridden by browser policy: storage.managed) ----------
-let settings = { ...DEFAULTS }, managed = {};
+let settings = { ...DEFAULTS }, managed = {}, videoExplicit = false, autoVideoOff = false;
 const ready = loadSettings();
 async function loadSettings() {
   const local = await api.storage.local.get(null).catch(() => ({}));
@@ -41,7 +43,10 @@ async function loadSettings() {
     api.storage.local.remove(stale).catch(() => {});
   }
   managed = await (api.storage.managed?.get(null) ?? Promise.resolve({})).catch(() => ({}));
+  videoExplicit = ('video' in local) || ('video' in managed);
+  if (videoExplicit) autoVideoOff = false;
   settings = { ...DEFAULTS, ...local, ...managed };
+  if (!videoExplicit && autoVideoOff) settings.video = false;
 }
 api.storage.onChanged.addListener((changes) => loadSettings().then(() => {
   if ('level' in changes || 'video' in changes) {
@@ -78,7 +83,33 @@ async function hasEngine() {
 }
 
 let creating = null;
-let backend = null, warming = null, retryAfter = 0;
+let backend = null, activeModel = null, speedMs = null, warming = null, retryAfter = 0, notifyTimer = 0;
+
+function notifyPopup() {
+  if (notifyTimer) return;
+  notifyTimer = setTimeout(() => {
+    notifyTimer = 0;
+    api.runtime.sendMessage({ type: 'popupRefresh' }).catch(() => {});
+  }, 60);
+}
+
+function syncCapabilities(r) {
+  if (!r || r.offline) return;
+  const prevSlow = speedMs != null && speedMs > SLOW_DEVICE_MS;
+  const prevBackend = backend;
+  if (r.ep) backend = r.ep;
+  if (r.model) activeModel = r.model;
+  const ms = r.bench?.ms ?? r.speedMs ?? r.runMs ?? r.probeMs;
+  if (typeof ms === 'number') speedMs = ms;
+  if (!videoExplicit && settings.video !== false && speedMs != null && speedMs > VIDEO_MAX_MS) {
+    settings.video = false;
+    autoVideoOff = true;
+    broadcast({ type: 'policy', level: settings.level, video: false });
+  }
+  const nowSlow = speedMs != null && speedMs > SLOW_DEVICE_MS;
+  if (prevBackend !== backend || prevSlow !== nowSlow || r.bench?.ms != null) notifyPopup();
+}
+
 async function ensureEngine() {
   if (!api.offscreen) throw new Error('this browser has no offscreen documents');
   if (creating) return creating;
@@ -94,12 +125,12 @@ async function builtin(msg) {
   try {
     await ensureEngine();
     const r = await api.runtime.sendMessage({ target: 'engine', level: settings.level, ...msg });
-    if (!r || r.offline) backend = null;
-    else if (r.ep) backend = r.ep;
+    if (!r || r.offline) { backend = null; activeModel = null; speedMs = null; }
+    else syncCapabilities(r);
     if (r?.p || r?.ep) retryAfter = 0;
     return r ?? { block: true, offline: true };
   } catch (e) {
-    backend = null;
+    backend = null; activeModel = null; speedMs = null;
     return { block: true, offline: true, reason: String(e) };
   }
 }
@@ -107,7 +138,7 @@ async function builtin(msg) {
 // Every answer is decided here from its probabilities with the current filtering level.
 function verdict(v) {
   if (v && v.p) {
-    v.m = 'accurate';
+    v.m = v.m ?? activeModel ?? 'accurate';
     v.block = decide(v.p, v.m, settings.level);
   }
   return v;
@@ -144,6 +175,7 @@ async function classifyImage(msg, tabId) {
   try { return await checkImage(msg); }
   finally {
     if (--page.pending === 0 && pendingByTab.get(tabId) === page) pendingByTab.delete(tabId);
+    notifyPopup();
   }
 }
 
@@ -179,6 +211,7 @@ function badge(tabId, frameId, n, reset = false) {
   const total = [...m.values()].reduce((a, b) => a + b, 0);
   api.action.setBadgeText({ tabId, text: total ? String(total) : '' });
   api.action.setBadgeBackgroundColor?.({ tabId, color: '#46607a' });
+  notifyPopup();
 }
 
 // Backstop: capture the visible tab strictly when there are unreadable candidates (canvas, cross-origin video,
@@ -209,7 +242,7 @@ function warm() {
 
 async function brief(tabId) {
   await ready;
-  if (!(await hasEngine())) backend = null;
+  if (!(await hasEngine())) { backend = null; activeModel = null; speedMs = null; }
   warm();
   if (!backend && warming) await Promise.race([warming, new Promise((r) => setTimeout(r, 50))]);
   const mode = !api.offscreen || Date.now() < retryAfter ? 'offline' : 'builtin';
@@ -217,8 +250,13 @@ async function brief(tabId) {
   return {
     level: settings.level,
     video: settings.video !== false,
+    autoVideoOff,
     mode,
     backend,
+    model: activeModel,
+    probeMs: speedMs == null ? null : Math.round(speedMs),
+    speedMs: speedMs == null ? null : Math.round(speedMs),
+    slow: speedMs != null && speedMs > SLOW_DEVICE_MS,
     ready: !!backend,
     pending: tabId == null ? 0 : (pendingByTab.get(tabId)?.pending ?? 0),
     hidden,
@@ -233,9 +271,11 @@ async function status() {
   const mode = api.offscreen ? 'builtin' : 'offline';
   const eng = mode === 'builtin' ? await builtin({ op: 'stats' }) : null;
   const round = (v) => (v == null ? null : Math.round(v * 10) / 10);
+  const effectiveMs = eng?.speedMs ?? speedMs ?? eng?.runMs ?? eng?.probeMs;
   return {
     version: api.runtime.getManifest?.().version ?? '',
     settings: { level: settings.level, video: settings.video !== false },
+    autoVideoOff,
     managed: Object.keys(managed),
     locked: !(await isUnlocked()),
     hasPassword: !!settings.passwordHash,
@@ -243,6 +283,10 @@ async function status() {
     latency: { image: round(lat.image), frame: round(lat.frame) },
     counts: { image: counts.image, frame: counts.frame, total: counts.image + counts.frame },
     backend: eng?.ep ?? null,
+    model: eng?.model ?? activeModel,
+    probeMs: round(eng?.probeMs ?? speedMs),
+    speedMs: round(effectiveMs),
+    slow: effectiveMs != null && effectiveMs > SLOW_DEVICE_MS,
     failed: eng?.failed ?? [],
     gpu: eng?.gpu ?? null,
     threads: eng?.threads ?? null,
@@ -251,6 +295,15 @@ async function status() {
     runMs: round(eng?.runMs),
     problems: [...problems.map((x) => `background ${x}`), ...(eng?.problems ?? []).map((x) => `engine ${x}`)],
   };
+}
+
+async function pushPolicyNow(tabId) {
+  const policy = { type: 'policy', level: settings.level, video: settings.video !== false };
+  broadcast(policy);
+  if (tabId != null) {
+    const r = await api.tabs?.sendMessage(tabId, policy, { frameId: 0 }).catch(() => null);
+    if (r && typeof r.blocked === 'number') badge(tabId, 0, r.blocked);
+  }
 }
 
 async function setSetting(msg) {
@@ -263,13 +316,17 @@ async function setSetting(msg) {
     return { ok: true };
   }
   if (msg.key === 'video') {
+    videoExplicit = true;
+    autoVideoOff = false;
     settings.video = !!msg.value;
     await api.storage.local.set({ video: !!msg.value });
+    await pushPolicyNow(msg.tabId);
     return { ok: true };
   }
   if (msg.key !== 'level') return { error: 'unknown setting' };
   settings.level = msg.value;
   await api.storage.local.set({ level: msg.value });
+  await pushPolicyNow(msg.tabId);
   return { ok: true };
 }
 
@@ -314,4 +371,9 @@ api.tabs?.onUpdated?.addListener((tabId, info) => {
 
 // Warm up the on-device classifier at startup so the first page doesn't wait.
 api.runtime.onStartup?.addListener(warm);
-api.runtime.onInstalled?.addListener(warm);
+api.runtime.onInstalled?.addListener((details) => {
+  warm();
+  if (details?.reason === 'install') {
+    api.tabs?.create?.({ url: api.runtime.getURL('welcome.html') }).catch?.(() => {});
+  }
+});

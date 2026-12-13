@@ -26,6 +26,7 @@ ZIP       := $(DIST)/$(ZIP_NAME)
 UNPACKED  := $(DIST)/Psalm101-extension
 STAGE     := $(DIST)/.stage
 MODEL     := $(EXT)/models/accurate.fp16.onnx
+FAST_MODEL := $(EXT)/models/fast.fp32.onnx
 WASM      := $(EXT)/vendor/ort-wasm-simd-threaded.asyncify.wasm
 REQ_ICONS := $(EXT)/icons/16.png $(EXT)/icons/32.png $(EXT)/icons/48.png $(EXT)/icons/128.png
 
@@ -44,8 +45,9 @@ fetch-assets:
 	fi; \
 	echo "downloading model & WASM from $$base ..."; \
 	curl -fL "$$base/accurate.fp16.onnx" -o "$(MODEL)" && \
+	curl -fL "$$base/fast.fp32.onnx" -o "$(FAST_MODEL)" && \
 	curl -fL "$$base/ort-wasm-simd-threaded.asyncify.wasm" -o "$(WASM)"
-	@echo "ready: $(MODEL) and $(WASM)"
+	@echo "ready: $(MODEL), $(FAST_MODEL), and $(WASM)"
 
 check:
 	@python3 -c "import json, re; m=json.load(open('$(EXT)/manifest.json')); assert re.fullmatch(r'\d+\.\d+\.\d+', m['version']), 'invalid version'; assert m['manifest_version']==3; json.load(open('$(EXT)/managed_schema.json'))"
@@ -59,7 +61,7 @@ check:
 	fi
 	@echo "check ok (Psalm101 $(TAG))"
 
-bundle: check $(MODEL) $(WASM)
+bundle: check $(MODEL) $(FAST_MODEL) $(WASM)
 	@rm -rf $(STAGE) && mkdir -p $(STAGE) $(UNPACKED)
 	@rsync -a --exclude .DS_Store --exclude 'models/README.md' --exclude tests --exclude 'config*.js' $(EXT)/ $(STAGE)/
 	@rsync -a --delete $(STAGE)/ $(UNPACKED)/
@@ -88,7 +90,7 @@ bump-minor:
 	@next=$$(python3 -c "a,b,c='$(VERSION)'.split('.'); print(f'{a}.{int(b)+1}.0')") && \
 		$(MAKE) --no-print-directory bump NEW_VERSION=$$next
 
-release: $(MODEL) $(WASM)
+release: $(MODEL) $(FAST_MODEL) $(WASM)
 	@set -euo pipefail; \
 	command -v gh >/dev/null 2>&1 || { echo "ERROR: GitHub CLI (gh) is required"; exit 1; }; \
 	test -z "$$(git status --porcelain)" || { echo "ERROR: working tree is not clean; commit changes before releasing"; git status --short; exit 1; }; \
@@ -120,6 +122,7 @@ release: $(MODEL) $(WASM)
 		echo "  - $$zip_path"; \
 		echo "  - $$zip_path.sha256"; \
 		echo "  - $(MODEL)"; \
+		echo "  - $(FAST_MODEL)"; \
 		echo "  - $(WASM)"; \
 		exit 0; \
 	fi; \
@@ -135,13 +138,13 @@ release: $(MODEL) $(WASM)
 	$(MAKE) --no-print-directory bundle; \
 	git push origin main; \
 	if [ -n "$(NOTES_FILE)" ]; then \
-		gh release create "$$tag" "$$zip_path" "$$zip_path.sha256" "$(MODEL)" "$(WASM)" \
+		gh release create "$$tag" "$$zip_path" "$$zip_path.sha256" "$(MODEL)" "$(FAST_MODEL)" "$(WASM)" \
 			--repo "$(REPO)" --title "Psalm101 $$tag" --notes-file "$(NOTES_FILE)"; \
 	elif [ -n "$(NOTES)" ]; then \
-		gh release create "$$tag" "$$zip_path" "$$zip_path.sha256" "$(MODEL)" "$(WASM)" \
+		gh release create "$$tag" "$$zip_path" "$$zip_path.sha256" "$(MODEL)" "$(FAST_MODEL)" "$(WASM)" \
 			--repo "$(REPO)" --title "Psalm101 $$tag" --notes "$(NOTES)"; \
 	else \
-		gh release create "$$tag" "$$zip_path" "$$zip_path.sha256" "$(MODEL)" "$(WASM)" \
+		gh release create "$$tag" "$$zip_path" "$$zip_path.sha256" "$(MODEL)" "$(FAST_MODEL)" "$(WASM)" \
 			--repo "$(REPO)" --title "Psalm101 $$tag" --generate-notes; \
 	fi; \
 	echo "published https://github.com/$(REPO)/releases/tag/$$tag"
@@ -149,5 +152,5 @@ release: $(MODEL) $(WASM)
 clean:
 	rm -rf $(DIST)
 
-$(MODEL) $(WASM):
+$(MODEL) $(FAST_MODEL) $(WASM):
 	@echo "missing $@ — run 'make fetch-assets' to download the model & WASM from GitHub Releases"; exit 1

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome to Psalm101</title>
+  <link rel="stylesheet" href="details.css">
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icons/128.png" alt="" width="56" height="56">
+      <div class="title-block">
+        <h1>Welcome to Psalm101</h1>
+        <p class="sub">100% private, on-device image and video filtering</p>
+      </div>
+      <span id="statusBadge" class="pill">Checking device…</span>
+    </header>
+
+    <section class="card">
+      <h2>Your device</h2>
+      <div class="metrics">
+        <div class="metric">
+          <div class="metric-label">Processor</div>
+          <div class="metric-value" id="wBackend">Checking…</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Model</div>
+          <div class="metric-value" id="wModel">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Check speed</div>
+          <div class="metric-value" id="wSpeed">—</div>
+        </div>
+      </div>
+
+      <p class="note" id="wSummary" style="margin-top: 14px;">Preparing the local model and measuring speed on this device…</p>
+      <div class="perf-note" id="wWarn" hidden role="status"></div>
+
+      <div class="privacy-note">
+        <span class="shield" aria-hidden="true"></span>
+        <span>Everything runs locally inside your browser. No images, video frames, URLs, or browsing data ever leave your device.</span>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Choose protection level">
+      <div class="level-head">
+        <h2>Protection level</h2>
+        <span id="strength" class="strength" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </div>
+      <div class="level-name" id="levelName">Very strict</div>
+      <div class="level-detail" id="levelDetail"></div>
+
+      <div class="slider">
+        <div class="track"><div class="fill" id="fill"></div></div>
+        <div class="notches"><i></i><i></i><i></i><i></i></div>
+        <input id="level" type="range" min="0" max="3" step="1" value="0" aria-label="Filtering level">
+      </div>
+
+      <div class="ticks" id="ticks">
+        <button type="button" data-v="0">Very strict</button>
+        <button type="button" data-v="1">Strict</button>
+        <button type="button" data-v="2">Moderate</button>
+        <button type="button" data-v="3">Relaxed</button>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="label">Filter video</div>
+          <p class="note" id="wVideoNote">Buffers and checks playing video frames.</p>
+        </div>
+        <label class="switch">
+          <input id="wVideo" type="checkbox" role="switch" aria-label="Filter video" checked>
+          <span class="knob"></span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Getting started</h2>
+      <ol class="steps">
+        <li>
+          <span class="step-num">1</span>
+          <div>
+            <div class="label">Pin Psalm101 to your toolbar</div>
+            <p class="note">Click the puzzle-piece icon in your browser's toolbar and pin Psalm101 so you can see live status and change protection levels anytime.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">2</span>
+          <div>
+            <div class="label">Lock settings with a parent password (optional)</div>
+            <p class="note">Open Settings to set a local password so the protection level and video toggle can only be changed by a parent.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">3</span>
+          <div>
+            <div class="label">Know what a browser extension can cover</div>
+            <p class="note">Psalm101 checks web images, GIFs, SVGs, and standard web video before they appear. Browser extensions cannot inspect DRM-protected video (such as Netflix) or apps outside this browser.</p>
+          </div>
+        </li>
+      </ol>
+
+      <div class="actions-bar">
+        <button type="button" class="button quiet" id="openSettings">Open Settings</button>
+        <button type="button" class="button" id="startBrowsing">Let's go!</button>
+      </div>
+    </section>
+
+    <footer class="about" id="wAbout">
+      Psalm101 · 100% local &amp; open source
+    </footer>
+  </main>
+
+  <script src="rules.js"></script>
+  <script src="welcome.js"></script>
+</body>
+</html>

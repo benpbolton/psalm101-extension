@@ -35,14 +35,15 @@ Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/psa
 | Component | License |
 |---|---|
 | Extension source code | Apache-2.0 |
-| Classifier (`models/accurate.fp16.onnx`, fine-tuned from Google `SigLIP2-B/16 @256`) | Apache-2.0 |
+| Classifier — accurate (`models/accurate.fp16.onnx`, fine-tuned from Google `SigLIP2-B/16 @256`) | Apache-2.0 |
+| Classifier — fast FP32 fallback (`models/fast.fp32.onnx`, fine-tuned from Microsoft `TinyViT-5M @224` / `timm`) | MIT / Apache-2.0 |
 | Runtime (`vendor/`, ONNX Runtime Web `1.30.0`) | MIT |
 
 See [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) for full third-party notices.
 
 ## Build and release from source
 
-Large binary assets (`accurate.fp16.onnx` and `ort-wasm-simd-threaded.asyncify.wasm`) are attached to GitHub Releases rather than tracked in git.
+Large binary assets (`accurate.fp16.onnx`, `fast.fp32.onnx`, and `ort-wasm-simd-threaded.asyncify.wasm`) are attached to GitHub Releases rather than tracked in git.
 
 ```bash
 make fetch-assets   # download model weights and ONNX WASM from the latest GitHub Release

@@ -22,7 +22,7 @@ function showLevel(v) {
 }
 
 async function setSetting(key, value) {
-  const r = await send({ type: 'set', key, value });
+  const r = await send({ type: 'set', key, value, tabId });
   if (r?.error === 'locked') {
     $('unlock').hidden = false;
     $('pwErr').hidden = true;
@@ -48,23 +48,39 @@ async function refresh() {
 
   $('video').checked = s.video !== false;
   $('video').disabled = videoOff;
-  $('videoSub').textContent = s.video !== false ? 'Checks playing video frames' : 'Off — filtering images only';
+  $('videoSub').textContent = s.video !== false
+    ? 'Checks playing video frames'
+    : s.autoVideoOff
+      ? 'Off automatically on slower hardware'
+      : 'Off — filtering images only';
 
   // Status pill
   const pill = $('statusPill');
   const text = $('statusText');
+  const modelLabel = s.model === 'fast' ? 'fast model on ' : '';
+  const speed = s.speedMs ?? s.probeMs;
   if (s.mode === 'offline') {
     pill.className = 'pill warn';
     text.textContent = 'Offline';
     pill.title = 'Local filter engine is not available';
+  } else if (s.ready && s.slow) {
+    pill.className = 'pill warn';
+    text.textContent = 'Slow device';
+    pill.title = `Checking locally (${modelLabel}${BACKEND[s.backend] ?? s.backend ?? 'this device'}, ~${speed} ms/image)`;
   } else if (s.ready) {
     pill.className = 'pill good';
     text.textContent = 'On device';
-    pill.title = `Checking locally on ${BACKEND[s.backend] ?? s.backend ?? 'this device'}`;
+    pill.title = `Checking locally (${modelLabel}${BACKEND[s.backend] ?? s.backend ?? 'this device'})`;
   } else {
     pill.className = 'pill';
     text.textContent = 'Loading model…';
     pill.title = 'Preparing the on-device model';
+  }
+
+  const perfNote = $('perfNote');
+  perfNote.hidden = !s.slow;
+  if (s.slow) {
+    perfNote.textContent = `This device is slow for real-time filtering (~${speed} ms/image). Images may take a few seconds to appear.`;
   }
 
   // Footer
@@ -129,5 +145,8 @@ $('details').addEventListener('click', (e) => {
 api.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
   tabId = t?.id ?? null;
   refresh();
+});
+api.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'popupRefresh') refresh();
 });
 setInterval(refresh, 2000);

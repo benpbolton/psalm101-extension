@@ -9,6 +9,10 @@ const BACKEND = {
   'webnn-npu': 'Neural Engine',
   'webnn-gpu': 'GPU (WebNN)',
 };
+const MODEL_LABEL = {
+  accurate: 'SigLIP2-B/16 (on-device)',
+  fast: 'TinyViT-5M fast FP32 (on-device)',
+};
 const ms = (v) => (v == null ? '—' : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`);
 const esc = (t) => String(t ?? '').replace(/[<&>"]/g, (c) => ({ '<': '&lt;', '&': '&amp;', '>': '&gt;', '"': '&quot;' }[c]));
 const title = (t) => String(t ?? '').replace(/-(\d)/, ' $1').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -22,7 +26,10 @@ async function render() {
   const levelName = LEVELS[s.settings.level] ?? LEVELS[0];
   $('summary').textContent = `${levelName} · 100% on-device`;
   if (s.version) {
-    $('about').textContent = `Psalm101 v${s.version} · On-device SigLIP2-B/16 (Apache-2.0) · ONNX Runtime Web (MIT)`;
+    const modelCredit = s.model === 'fast'
+      ? 'TinyViT-5M (MIT / Apache-2.0)'
+      : 'SigLIP2-B/16 (Apache-2.0)';
+    $('about').textContent = `Psalm101 v${s.version} · On-device ${modelCredit} · ONNX Runtime Web (MIT)`;
   }
 
   // Header badge
@@ -39,11 +46,12 @@ async function render() {
   $('mBackend').textContent = s.mode === 'offline'
     ? 'Unavailable'
     : s.backend ? (BACKEND[s.backend] ?? s.backend) : 'Starting…';
-  $('mSpeed').textContent = ms(s.runMs ?? s.latency?.frame ?? s.latency?.image);
+  const speed = s.speedMs ?? s.runMs ?? s.probeMs;
+  $('mSpeed').textContent = ms(speed ?? s.latency?.frame ?? s.latency?.image);
   $('mChecks').textContent = (s.counts?.total ?? 0).toLocaleString();
 
   // Hardware details
-  const rows = [['Model', 'SigLIP2-B/16 (on-device)']];
+  const rows = [['Model', MODEL_LABEL[s.model] ?? MODEL_LABEL.accurate]];
   if (s.gpu) {
     const gpuText = typeof s.gpu === 'string'
       ? s.gpu
@@ -57,7 +65,14 @@ async function render() {
   $('videoToggle').disabled = s.locked || s.managed.includes('video');
   $('videoNote').textContent = s.settings.video !== false
     ? 'Buffers and checks playing video frames. Turn off on slower computers.'
-    : 'Off — filtering images only; playing videos are not checked.';
+    : s.autoVideoOff
+      ? 'Off automatically on slower hardware — images are still filtered. Turn back on anytime.'
+      : 'Off — filtering images only; playing videos are not checked.';
+  const perfNote = $('perfNote');
+  perfNote.hidden = !s.slow;
+  if (s.slow) {
+    perfNote.textContent = `This device is slow for real-time filtering (${ms(speed)} per image on ${BACKEND[s.backend] ?? s.backend}). Images may take a few seconds to appear.`;
+  }
   $('benchRow').hidden = s.mode !== 'builtin';
 
   // Password
@@ -153,7 +168,7 @@ $('diag').addEventListener('click', async () => {
   }
   const text = JSON.stringify({
     page: d?.page ?? tab?.url,
-    extension: { version: s?.version, mode: s?.mode, backend: s?.backend, latency: s?.latency, settings: s?.settings },
+    extension: { version: s?.version, mode: s?.mode, backend: s?.backend, model: s?.model, probeMs: s?.probeMs, latency: s?.latency, settings: s?.settings },
     events: d?.events ?? [],
   });
   await navigator.clipboard.writeText(text);
