@@ -16,7 +16,7 @@ const MODEL = {
 };
 const fmtMs = (v) => (v == null ? '—' : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`);
 
-let timer = 0, done = false, lastLevel = null;
+let timer = 0, done = false, lastLevel = null, lastBrief = null;
 
 function showLevel(v) {
   const n = Math.max(0, Math.min(3, Number(v) || 0));
@@ -29,21 +29,41 @@ function showLevel(v) {
   for (const b of $('ticks').children) b.classList.toggle('on', Number(b.dataset.v) === n);
 }
 
-function syncLevelControl(b) {
-  const levelOff = b.locked || (b.managed ?? []).includes('level');
+function updateVideoNote(b) {
+  const on = b.video !== false;
+  const speed = b.speedMs ?? b.probeMs;
+  const slowForVideo = b.autoVideoOff || b.slow || (speed != null && speed > 120);
+  if (on) {
+    $('wVideoNote').textContent = slowForVideo
+      ? 'On — video filtering checks several frames per second, so we recommend turning it off on slower processors to avoid stutter.'
+      : 'Buffers and checks playing video frames (~5 frames/sec).';
+  } else {
+    $('wVideoNote').textContent = slowForVideo
+      ? 'Off — recommended on slower processors because video filtering needs several checks per second and can stall playback. Images are still filtered; turn on anytime.'
+      : 'Off — filtering images only; playing videos are not checked.';
+  }
+}
+
+function syncControls(b) {
+  lastBrief = b;
+  const managed = b.managed ?? [];
+  const levelOff = b.locked || managed.includes('level');
   $('level').disabled = levelOff;
   for (const btn of $('ticks').children) btn.disabled = levelOff;
   if (document.activeElement !== $('level')) {
     lastLevel = b.level;
     showLevel(b.level);
   }
+  $('wVideo').checked = b.video !== false;
+  $('wVideo').disabled = b.locked || managed.includes('video');
+  updateVideoNote(b);
 }
 
 async function checkDevice() {
   if (done) return;
   const b = await send({ type: 'brief', tabId: null }).catch(() => null);
   if (!b || done) return;
-  syncLevelControl(b);
+  syncControls(b);
 
   const badge = $('statusBadge');
   const summary = $('wSummary');
@@ -124,6 +144,13 @@ for (const b of $('ticks').children) {
     $('level').dispatchEvent(new Event('input'));
   });
 }
+$('wVideo').addEventListener('change', async () => {
+  const on = $('wVideo').checked;
+  await send({ type: 'set', key: 'video', value: on }).catch(() => {});
+  const b = await send({ type: 'brief', tabId: null }).catch(() => null);
+  if (b) syncControls(b);
+  else if (lastBrief) updateVideoNote({ ...lastBrief, video: on, autoVideoOff: false });
+});
 
 $('openSettings').addEventListener('click', () => {
   api.runtime.openOptionsPage();
