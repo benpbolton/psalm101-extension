@@ -22,7 +22,7 @@ function showLevel(v) {
 }
 
 async function setSetting(key, value) {
-  const r = await send({ type: 'set', key, value });
+  const r = await send({ type: 'set', key, value, tabId });
   if (r?.error === 'locked') {
     $('unlock').hidden = false;
     $('pwErr').hidden = true;
@@ -58,6 +58,7 @@ async function refresh() {
   const pill = $('statusPill');
   const text = $('statusText');
   const modelLabel = s.model === 'fast' ? 'fast model on ' : '';
+  const speed = s.speedMs ?? s.probeMs;
   if (s.mode === 'offline') {
     pill.className = 'pill warn';
     text.textContent = 'Offline';
@@ -65,7 +66,7 @@ async function refresh() {
   } else if (s.ready && s.slow) {
     pill.className = 'pill warn';
     text.textContent = 'Slow device';
-    pill.title = `Checking locally (${modelLabel}${BACKEND[s.backend] ?? s.backend ?? 'this device'}, ~${s.probeMs} ms/image)`;
+    pill.title = `Checking locally (${modelLabel}${BACKEND[s.backend] ?? s.backend ?? 'this device'}, ~${speed} ms/image)`;
   } else if (s.ready) {
     pill.className = 'pill good';
     text.textContent = 'On device';
@@ -79,7 +80,7 @@ async function refresh() {
   const perfNote = $('perfNote');
   perfNote.hidden = !s.slow;
   if (s.slow) {
-    perfNote.textContent = `This device is slow for real-time filtering (~${s.probeMs} ms/image). Images may take a few seconds to appear.`;
+    perfNote.textContent = `This device is slow for real-time filtering (~${speed} ms/image). Images may take a few seconds to appear.`;
   }
 
   // Footer
@@ -144,5 +145,8 @@ $('details').addEventListener('click', (e) => {
 api.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
   tabId = t?.id ?? null;
   refresh();
+});
+api.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'popupRefresh') refresh();
 });
 setInterval(refresh, 2000);

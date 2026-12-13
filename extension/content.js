@@ -1184,7 +1184,7 @@
         delete v.dataset.psalmReason;
         delete v.dataset.psalmPaused;
       }
-      report();
+      report(true);
     } else {
       document.documentElement.removeAttribute('data-psalm-no-video');
       document.querySelectorAll('video').forEach(watchVideo);
@@ -1292,12 +1292,13 @@
         }
       }
     }
-    if (changed) report();
+    if (changed) report(true);
   }
   api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'policy') {
       if (msg.level != null) { level = msg.level; redecide(msg.level); }
       if ('video' in msg) setVideoEnabled(msg.video);
+      if (window === window.top) sendResponse({ blocked: Math.max(0, blockedCount) });
     }
     if (msg?.type === 'diag' && window === window.top) { sendResponse({ page: location.href, events: diag }); }
     return false;
@@ -1310,8 +1311,9 @@
 
   // ---------- reporting ----------
   let reportTimer = 0;
-  function report() {
+  function report(immediate = false) {
     clearTimeout(reportTimer);
+    if (immediate) { send({ type: 'count', blocked: Math.max(0, blockedCount) }); return; }
     reportTimer = setTimeout(() => send({ type: 'count', blocked: Math.max(0, blockedCount) }), 200);
   }
 

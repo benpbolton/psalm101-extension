@@ -46,7 +46,8 @@ async function render() {
   $('mBackend').textContent = s.mode === 'offline'
     ? 'Unavailable'
     : s.backend ? (BACKEND[s.backend] ?? s.backend) : 'Starting…';
-  $('mSpeed').textContent = ms(s.runMs ?? s.probeMs ?? s.latency?.frame ?? s.latency?.image);
+  const speed = s.speedMs ?? s.runMs ?? s.probeMs;
+  $('mSpeed').textContent = ms(speed ?? s.latency?.frame ?? s.latency?.image);
   $('mChecks').textContent = (s.counts?.total ?? 0).toLocaleString();
 
   // Hardware details
@@ -70,7 +71,7 @@ async function render() {
   const perfNote = $('perfNote');
   perfNote.hidden = !s.slow;
   if (s.slow) {
-    perfNote.textContent = `This device is slow for real-time filtering (${ms(s.runMs ?? s.probeMs)} per image on ${BACKEND[s.backend] ?? s.backend}). Images may take a few seconds to appear.`;
+    perfNote.textContent = `This device is slow for real-time filtering (${ms(speed)} per image on ${BACKEND[s.backend] ?? s.backend}). Images may take a few seconds to appear.`;
   }
   $('benchRow').hidden = s.mode !== 'builtin';
 

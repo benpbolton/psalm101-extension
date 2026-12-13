@@ -27,7 +27,7 @@ const MODELS = {
   fast: { file: 'models/fast.fp32.onnx', size: 224 },
 };
 let modelSession = null;
-const stats = { checks: 0, ms: 0, last: [], prep: [], run: [], batch: [], ep: null, model: null, probeMs: null, failed: [] };
+const stats = { checks: 0, ms: 0, last: [], prep: [], run: [], batch: [], ep: null, model: null, probeMs: null, benchMs: null, failed: [] };
 
 async function plan() {
   const attempts = [];
@@ -222,6 +222,7 @@ async function prepare(src, [sx, sy, sw, sh], size) {
 
 const keep = (arr, v) => { arr.push(v); if (arr.length > 50) arr.shift(); };
 const median = (arr) => { const l = [...arr].sort((a, b) => a - b); return l.length ? l[l.length >> 1] : null; };
+const currentSpeedMs = () => (stats.run.length >= 3 ? median(stats.run) : (stats.benchMs ?? stats.probeMs));
 
 async function probs(src, rect, prio) {
   const m = await session();
@@ -248,7 +249,14 @@ async function bench() {
     });
     times.push(t);
   }
-  return { ms: median(times), on: m.ep, model: m.model };
+  const med = median(times);
+  if (med != null) {
+    stats.benchMs = med;
+    stats.probeMs = med;
+    stats.run.length = 0;
+    stats.run.push(med);
+  }
+  return { ms: med, on: m.ep, model: m.model };
 }
 
 function b64Blob(b64) {
@@ -313,7 +321,7 @@ const ops = {
   image, frame, sweep,
   async warm() {
     await session();
-    return { ok: true, ep: stats.ep, model: stats.model, probeMs: stats.probeMs };
+    return { ok: true, ep: stats.ep, model: stats.model, probeMs: stats.probeMs, speedMs: currentSpeedMs() };
   },
   async bench() { return { bench: await bench() }; },
   async stats() {
@@ -328,6 +336,7 @@ const ops = {
       prepMs: median(stats.prep),
       runMs: median(stats.run),
       probeMs: stats.probeMs,
+      speedMs: currentSpeedMs(),
       batchAvg: stats.batch.length ? stats.batch.reduce((a, b) => a + b, 0) / stats.batch.length : 1,
       ep: stats.ep,
       model: stats.model,
@@ -355,15 +364,19 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (restarting) { sendResponse({ error: 'engine restarting', offline: true }); return false; }
   const t0 = performance.now();
   ops[msg.op](msg).then(
-    (r) => sendResponse({
-      ...r,
-      ...(stats.ep ? { ep: r?.ep ?? stats.ep } : {}),
-      ...(stats.model ? { model: r?.model ?? stats.model } : {}),
-      ...(stats.probeMs != null ? { probeMs: r?.probeMs ?? stats.probeMs } : {}),
-      policy: `${msg.level}-builtin`,
-      ms: performance.now() - t0,
-      engine: 'builtin',
-    }),
+    (r) => {
+      const sp = currentSpeedMs();
+      sendResponse({
+        ...r,
+        ...(stats.ep ? { ep: r?.ep ?? stats.ep } : {}),
+        ...(stats.model ? { model: r?.model ?? stats.model } : {}),
+        ...(stats.probeMs != null ? { probeMs: r?.probeMs ?? stats.probeMs } : {}),
+        ...(sp != null ? { speedMs: r?.speedMs ?? sp } : {}),
+        policy: `${msg.level}-builtin`,
+        ms: performance.now() - t0,
+        engine: 'builtin',
+      });
+    },
     (e) => { crashed(e); sendResponse({ error: String(e), offline: true }); },
   );
   return true;
