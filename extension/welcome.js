@@ -1,5 +1,6 @@
-// Psalm101 post-install onboarding: warms the local model and reports real device capability & limitations.
+// Psalm101 post-install onboarding: warms the local model, reports device capability, and lets users pick a level.
 const api = globalThis.browser ?? globalThis.chrome;
+const { LEVELS, LEVEL_DETAIL } = globalThis.PsalmRules;
 const $ = (id) => document.getElementById(id);
 const send = (m) => api.runtime.sendMessage(m);
 
@@ -15,12 +16,34 @@ const MODEL = {
 };
 const fmtMs = (v) => (v == null ? '—' : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`);
 
-let timer = 0, done = false;
+let timer = 0, done = false, lastLevel = null;
+
+function showLevel(v) {
+  const n = Math.max(0, Math.min(3, Number(v) || 0));
+  $('level').value = n;
+  $('levelName').textContent = LEVELS[n];
+  $('levelDetail').textContent = LEVEL_DETAIL[n];
+  $('fill').style.width = `${(n / 3) * 100}%`;
+  const bars = 4 - n;
+  [...$('strength').children].forEach((el, i) => el.classList.toggle('on', i < bars));
+  for (const b of $('ticks').children) b.classList.toggle('on', Number(b.dataset.v) === n);
+}
+
+function syncLevelControl(b) {
+  const levelOff = b.locked || (b.managed ?? []).includes('level');
+  $('level').disabled = levelOff;
+  for (const btn of $('ticks').children) btn.disabled = levelOff;
+  if (document.activeElement !== $('level')) {
+    lastLevel = b.level;
+    showLevel(b.level);
+  }
+}
 
 async function checkDevice() {
   if (done) return;
   const b = await send({ type: 'brief', tabId: null }).catch(() => null);
   if (!b || done) return;
+  syncLevelControl(b);
 
   const badge = $('statusBadge');
   const summary = $('wSummary');
@@ -87,6 +110,21 @@ async function checkDevice() {
   }
 }
 
+$('level').addEventListener('input', () => {
+  const v = Number($('level').value);
+  showLevel(v);
+  if (v !== lastLevel) {
+    lastLevel = v;
+    send({ type: 'set', key: 'level', value: v }).catch(() => {});
+  }
+});
+for (const b of $('ticks').children) {
+  b.addEventListener('click', () => {
+    $('level').value = b.dataset.v;
+    $('level').dispatchEvent(new Event('input'));
+  });
+}
+
 $('openSettings').addEventListener('click', () => {
   api.runtime.openOptionsPage();
 });
@@ -94,6 +132,7 @@ $('startBrowsing').addEventListener('click', () => {
   window.close();
 });
 
+showLevel(0);
 const onMsg = (msg) => { if (msg?.type === 'popupRefresh') checkDevice(); };
 checkDevice();
 api.runtime.onMessage.addListener(onMsg);

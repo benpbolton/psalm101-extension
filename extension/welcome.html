@@ -43,6 +43,28 @@
       </div>
     </section>
 
+    <section class="card" aria-label="Choose protection level">
+      <div class="level-head">
+        <h2>Protection level</h2>
+        <span id="strength" class="strength" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </div>
+      <div class="level-name" id="levelName">Very strict</div>
+      <div class="level-detail" id="levelDetail"></div>
+
+      <div class="slider">
+        <div class="track"><div class="fill" id="fill"></div></div>
+        <div class="notches"><i></i><i></i><i></i><i></i></div>
+        <input id="level" type="range" min="0" max="3" step="1" value="0" aria-label="Filtering level">
+      </div>
+
+      <div class="ticks" id="ticks">
+        <button type="button" data-v="0">Very strict</button>
+        <button type="button" data-v="1">Strict</button>
+        <button type="button" data-v="2">Moderate</button>
+        <button type="button" data-v="3">Relaxed</button>
+      </div>
+    </section>
+
     <section class="card">
       <h2>Getting started</h2>
       <ol class="steps">
@@ -56,8 +78,8 @@
         <li>
           <span class="step-num">2</span>
           <div>
-            <div class="label">Choose a level and optional parent password</div>
-            <p class="note">Start with <strong>Very strict</strong>, <strong>Strict</strong>, <strong>Moderate</strong>, or <strong>Relaxed</strong>. You can lock settings with a local password in Settings.</p>
+            <div class="label">Lock settings with a parent password (optional)</div>
+            <p class="note">Open Settings to set a local password so the protection level and video toggle can only be changed by a parent.</p>
           </div>
         </li>
         <li>
@@ -71,7 +93,7 @@
 
       <div class="actions-bar">
         <button type="button" class="button quiet" id="openSettings">Open Settings</button>
-        <button type="button" class="button" id="startBrowsing">Start browsing</button>
+        <button type="button" class="button" id="startBrowsing">Let's go!</button>
       </div>
     </section>
 
@@ -80,6 +102,7 @@
     </footer>
   </main>
 
+  <script src="rules.js"></script>
   <script src="welcome.js"></script>
 </body>
 </html>
