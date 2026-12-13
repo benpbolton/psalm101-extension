@@ -60,6 +60,5 @@
   },
   "cross_origin_opener_policy": {
     "value": "same-origin"
-  },
-  "version_name": "0.4.0-alpha.1"
+  }
 }
