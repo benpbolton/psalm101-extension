@@ -273,24 +273,31 @@
   function syncAudioContext() {
     if (!audioCtx || audioCtx.state === 'closed') return;
     let hasPlaying = false, hasPaused = false;
-    for (const [, st] of videos) {
+    for (const [v, st] of videos) {
       const b = st.mode === 'buffered' ? st.buffer : null;
-      if (!b || b.dead || !b.gain) continue;
-      if (b.pausedAt != null) hasPaused = true;
-      else hasPlaying = true;
+      if (b && !b.dead && b.gain) {
+        if (b.pausedAt != null && (v.paused || b.isAtEnd())) hasPaused = true;
+        else hasPlaying = true;
+      } else if (v.isConnected && videoAudio.has(v) && !v.paused && !v.ended) {
+        hasPlaying = true;
+      }
     }
     if (hasPaused && !hasPlaying) {
       if (audioCtx.state === 'running') {
         audioPausedByUs = true;
         audioCtx.suspend().catch(() => {});
       }
-    } else if (audioPausedByUs) {
+    } else if (audioPausedByUs || (hasPlaying && audioCtx.state === 'suspended')) {
       audioPausedByUs = false;
       for (const [, st] of videos) {
         const b = st.mode === 'buffered' ? st.buffer : null;
-        if (b && !b.dead && b.gain && b.pausedAt != null) b.silenceGain();
+        if (b && !b.dead && b.gain && b.pausedAt != null) b.silenceGain(true);
       }
-      audioCtx.resume().catch(() => {});
+      if (audioCtx.state !== 'running') {
+        audioCtx.resume().then(() => {
+          if (audioCtx && audioCtx.state === 'running') syncAudioContext();
+        }).catch(() => {});
+      }
     }
   }
 
@@ -371,6 +378,8 @@
         this.awaitPausedFrame = !held;
         v.dataset.psalmPaused = '1';
       }
+      const st = videos.get(v);
+      if (st) st.buffer = this;   // visible to syncAudioContext() before routeAudio() runs
       this.routeAudio();
       v.dataset.psalmBuffer = String(this.buffer);
       v.setAttribute(VATTR, 'buffered');   // the video shows again, but only under the canvas
@@ -380,7 +389,7 @@
       requestAnimationFrame(this.tick);
       this.onSeek = () => this.reset();
       this.onPause = () => this.pauseNow();
-      this.onPlay = () => { if (this.v.readyState >= 3) this.resumeNow(); };
+      this.onPlay = () => { if (this.v.readyState >= 3) this.resumeNow(); else syncAudioContext(); };
       this.onPlaying = () => this.resumeNow();
       this.onVolume = () => { if (!this.v.muted && !this.gain && audioRunning()) this.routeAudio(); };
       v.addEventListener('seeking', this.onSeek);
@@ -395,11 +404,12 @@
       return this.v.ended || (Number.isFinite(this.v.duration) && this.v.duration > 0 && this.v.currentTime >= this.v.duration - 0.05);
     }
 
-    silenceGain() {
+    silenceGain(immediate = false) {
       if (this.gain && audioCtx) {
         const now = audioCtx.currentTime;
         this.gain.gain.cancelScheduledValues(now);
-        this.gain.gain.setTargetAtTime(0, now, 0.004);
+        if (immediate) this.gain.gain.setValueAtTime(0, now);
+        else this.gain.gain.setTargetAtTime(0, now, 0.004);
       }
     }
 
@@ -706,9 +716,10 @@
       if (v.videoWidth && v.videoHeight && this.canvas.width >= 2 && this.canvas.height >= 2) {
         const [, , dw, dh] = this.fitSize(v.videoWidth, v.videoHeight);
         if (dw >= 2 && dh >= 2) {
+          const gen = this.gen;
           createImageBitmap(v, { resizeWidth: dw, resizeHeight: dh, resizeQuality: 'medium' })
             .then((bmp) => {
-              if (this.dead) { bmp.close(); return; }
+              if (this.dead || gen !== this.gen) { bmp.close(); return; }
               const wall = this.pausedAt != null && !this.awaitPausedFrame ? Math.min(now, this.pausedAt) : now;
               const f = { bmp, wall, verdict: undefined, p: null, m: 'accurate', pending: false, pruned: false, closed: false };
               let i = this.frames.length;
@@ -1136,7 +1147,14 @@
   function watchVideo(v) {
     if (!videoEnabled || videos.has(v)) return;
     videos.set(v, { busy: false, last: -1e9, clean: 0, flagged: 0, mode: 'sample', readable: false });
-    const kick = () => { const st = videos.get(v); if (st && st.mode === 'sample') { st.last = -1e9; sampleVideo(v); } };
+    const kick = () => {
+      const st = videos.get(v);
+      if (st && st.mode === 'sample') {
+        if (videoAudio.has(v)) syncAudioContext();
+        st.last = -1e9;
+        sampleVideo(v);
+      }
+    };
     v.addEventListener('loadeddata', kick);
     v.addEventListener('canplay', kick);
     v.addEventListener('seeked', kick);
